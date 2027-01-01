@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { readFileSync, mkdirSync } from 'node:fs';
+import jsonServer from 'json-server';
+import { base, start, preparePage } from './harness.mjs';
+import { migrateClasses, studentTasks, checkClassWrite } from '../js/modules/classroom.js';
+
+const seed = JSON.parse(readFileSync('db.json', 'utf8'));
+const old = structuredClone(seed);
+delete old.classes;
+delete old.enrollments;
+for (const a of old.assignments) delete a.classId;
+const papers = structuredClone(old.submissions);
+migrateClasses(old);
+assert.equal(old.enrollments.length, 6);
+assert.equal(studentTasks(old, 'u1').length, 6);
+const migrated = structuredClone(old);
+migrateClasses(old);
+assert.deepEqual(old, migrated);
+assert.deepEqual(old.submissions, papers);
+const teacher2 = seed.users.find(u => u.id === 'u8');
+assert.throws(() => checkClassWrite(seed, teacher2, 'assignments', { ...seed.assignments[0], teacherId: 'u8' }), /lớp của bạn/);
+assert.throws(() => checkClassWrite(seed, teacher2, 'enrollments', { ...seed.enrollments[0], status: 'removed' }, seed.enrollments[0]), /quyền/);
+assert.throws(() => checkClassWrite(seed, teacher2, 'submissions', seed.submissions[0], seed.submissions[0]), /chấm bài/);
+console.log('✓ Nâng cấp danh sách cũ một lần, giữ bài nộp, kiểm tra quyền chủ lớp.');
+
+const { context, close } = await start();
+const errors = [];
+mkdirSync('test-results/classes', { recursive: true });
+const open = async (p, path) => {
+  await p.goto(base + 'pages/' + path.replace(/^([^?]+)/, '$1.html'));
+  await p.waitForSelector('main h1');
+  assert.doesNotMatch(await p.innerText('main h1'), /Không mở được|Không tải được/);
+};
+const read = p => p.evaluate(() => JSON.parse(localStorage.getItem('skn.data.v1')));
+async function actor(ctx, uid, width = 1440, theme = 'light') {
+  const p = await preparePage(ctx, { uid, width, height: width < 700 ? 844 : 960, theme });
+  p.setDefaultTimeout(9000);
+  p.on('pageerror', e => errors.push(e.message));
+  p.on('response', r => { if (r.status() >= 400) errors.push(r.status() + ' ' + r.url()); });
+  return p;
+}
+const save = async (p, error) => {
+  await p.click('dialog[open] button[type=submit]');
+  if (error) await p.locator('dialog[open] .error-text').filter({ hasText: error }).waitFor();
+  else await p.waitForSelector('dialog[open]', { state: 'detached' });
+};
+async function screenshot(p, name) {
+  await p.evaluate(() => document.fonts.ready.then(() => true));
+  const overflow = await p.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth);
+  assert.ok(overflow <= 1, name + ' tràn ' + overflow + 'px');
+  assert.equal(await p.locator('#site-nav [aria-current=page][aria-label="Lớp học"]').count(), 1);
+  assert.equal(await p.locator('#site-nav [aria-current=page]').count(), 1);
+  await p.screenshot({ path: 'test-results/classes/' + name + '.png', animations: 'disabled', fullPage: true });
+}
+const create = async (p, name) => {
+  await p.click('[data-new-class]');
+  await p.fill('#room-name', name);
+  await save(p);
+  const code = await p.innerText('#class-code');
+  assert.match(code, /^[A-Z2-9]{6}$/);
+  return code;
+};
+const join = async (p, code, error) => {
+  await p.fill('#join-code', code);
+  await p.click('#join-class button[type=submit]');
+  if (error) await p.locator('#join-class .error-text').filter({ hasText: error }).waitFor();
+  else await p.locator('#student-rooms .tag').filter({hasText: 'Chờ duyệt'}).first().waitFor();
+};
+const review = async (p, id, action) => {
+  await p.click('[data-action="' + action + '"][data-student="' + id + '"]');
+  await save(p);
+};
+const teacherPath = 'teacher-assignment?tab=classes';
+const studentPath = 'student-submission?tab=classes';
+const title = 'Bài tập riêng của lớp 11A1';
+async function assign(p, title, id) {
+  await p.getByRole('link', {name: 'Giao bài cho lớp'}).click();
+  assert.equal(await p.inputValue('#classId'), id);
+  await p.fill('#title', title);
+  await p.fill('#due', (new Date().getFullYear() + 1) + '-11-30');
+  await p.fill('#instructions', 'Phân tích và nêu ví dụ minh họa.');
+  await save(p);
+  await p.locator('#list').filter({hasText: title}).waitFor();
+}
+
+try {
+  const ctx = await context();
+  const a = await actor(ctx, 'u2');
+  const b = await actor(ctx, 'u8', 390, 'dark');
+  const s = await actor(ctx, 'u1', 390);
+  const other = await actor(ctx, 'u4', 768);
+  await open(a, 'teacher-dashboard');
+  await a.getByRole('link', { name: 'Quản lý lớp học' }).click();
+  await a.waitForSelector('#class-code');
+  await screenshot(a, 'teacher-seed');
+  assert.equal(await a.locator('#member-list tbody tr').count(), 4);
+  await a.click('[data-action=details][data-student=u1]');
+  assert.match(await a.innerText('dialog'), /Đã nộp 2\/6/);
+  await a.keyboard.press('Escape');
+  const code = await create(a, '11A1');
+  const id = await a.inputValue('#room-select');
+  await a.click('[data-new-class]');
+  await a.fill('#room-name', ' 11a1 ');
+  await save(a, 'đã có lớp');
+  await a.keyboard.press('Escape');
+  await open(b, teacherPath + '&classId=' + id);
+  assert.equal(await b.locator('#room-select option').count(), 1);
+  assert.doesNotMatch(await b.innerText('main'), /11A1/);
+  const codeB = await create(b, '11A1');
+  assert.notEqual(codeB, code);
+  await screenshot(b, 'teacher-mobile-dark');
+  await open(s, 'student-dashboard');
+  await s.click('#site-nav [aria-label="Lớp học"]');
+  await join(s, '000000', 'Không tìm thấy');
+  await join(s, code.toLowerCase());
+  await join(s, code, 'đã gửi');
+  await a.waitForSelector('[data-action=active][data-student=u1]');
+  assert.equal(await b.locator('.class-requests').count(), 0);
+  await screenshot(a, 'teacher-pending');
+  await review(a, 'u1', 'rejected');
+  await s.locator('#student-rooms').filter({hasText: 'Đã từ chối'}).waitFor();
+  await join(s, code);
+  await screenshot(s, 'student-pending');
+  await assign(a, title, id);
+  await open(other, 'student-submission');
+  assert.ok(!(await other.innerText('main')).includes(title));
+  await open(s, 'notifications');
+  assert.ok(!(await s.innerText('main')).includes(title));
+  await open(a, 'notifications');
+  await a.locator('[data-message]').filter({hasText: 'Xin vào lớp 11A1'}).click();
+  await review(a, 'u1', 'active');
+  await open(s, studentPath);
+  await join(s, code, 'đã tham gia');
+  await s.fill('#join-code', '');
+  await s.reload();
+  await s.waitForSelector('#join-code');
+  await screenshot(s, 'student-joined');
+  assert.equal(await s.locator('.class-grid article').count(), 2);
+  await s.locator('article').filter({ hasText: '11A1' }).getByRole('link').click();
+  await s.waitForSelector('#essay');
+  assert.equal(await s.locator('[data-task]').count(), 1);
+  assert.match(await s.innerText('#task-body'), /riêng của lớp/);
+  await s.fill('#essay', 'Bài làm cần được bảo toàn qua các thay đổi lớp.');
+  await s.click('#submission button[type=submit]');
+  await s.click('#confirm-submit');
+  await s.waitForSelector('#task-body .inset');
+  await a.locator('#member-list').filter({hasText: '1/1 bài'}).waitFor();
+  await a.click('[data-action=details][data-student=u1]');
+  await a.getByRole('link', {name:'Chấm bài',exact:true}).click();
+  await a.fill('#score','0');
+  await a.fill('#feedback','Cần bổ sung dẫn chứng.');
+  await save(a);
+  await open(a, teacherPath + '&classId=' + id);
+  assert.match(await a.innerText('#member-list'), /0\/10/);
+  await open(s, 'notifications');
+  assert.match(await s.innerText('main'), /Cần bổ sung dẫn chứng/);
+  console.log('✓ Hai giáo viên trùng tên lớp, từ chối, gửi lại, duyệt, giao, nộp, chấm 0 và thông báo.');
+  await a.click('#add-student');
+  await a.fill('#student-email', 'teacher8@sukiso.example');
+  await save(a, 'Không tìm thấy');
+  await a.fill('#student-email', 'student@sukiso.example');
+  await save(a, 'đã có trong lớp');
+  await a.fill('#student-email', 'STUDENT4@sukiso.example');
+  await save(a);
+  await a.fill('#member-search', 'khanh linh');
+  assert.equal(await a.locator('#member-list tbody tr').count(), 1);
+  await a.fill('#member-search', '');
+  await screenshot(a, 'teacher-members');
+  await a.setViewportSize({width:320, height:680});
+  await screenshot(a, 'teacher-small');
+  await a.setViewportSize({width:1440,height:960});
+  const data = await read(a);
+  const task = data.assignments.find(t => t.title === title);
+  assert.equal(data.enrollments.filter(e => e.classId === id && e.studentId === 'u1').length,1);
+  assert.ok(data.enrollments.every(e => !('joinCode' in e)));
+  await open(other, 'student-submission?assignment=' + task.id);
+  assert.ok((await other.innerText('#task-body')).includes(title));
+  await other.fill('#essay','Nội dung nháp còn giữ lại');
+  await other.click('#submission button[type=submit]');
+  assert.equal(await a.inputValue('#room-select'), id);
+  await review(a,'u4','removed');
+  const afterRemoval = (await read(a)).enrollments.filter(e => e.studentId === 'u4');
+  assert.equal(afterRemoval.find(e => e.classId === id)?.status, 'removed');
+  assert.equal(afterRemoval.find(e => e.classId !== id)?.status, 'active');
+  // Chrome chuyển thay đổi localStorage đến thẻ khác bất đồng bộ.
+  await other.waitForFunction(classId => JSON.parse(localStorage.getItem('skn.data.v1')).enrollments
+    .some(e => e.classId === classId && e.studentId === 'u4' && e.status === 'removed'), id);
+  await other.click('#confirm-submit');
+  assert.match(await other.locator('dialog[open] .error-text').innerText(), /không còn quyền/);
+  assert.ok(!(await read(a)).submissions.some(x => x.assignmentId === task.id && x.userId === 'u4'));
+  await open(other,'student-dashboard');
+  assert.ok(!(await other.innerText('main')).includes(title));
+  await review(a,'u1','removed');
+  await open(s, 'student-submission?assignment=' + task.id);
+  assert.ok(!(await s.innerText('main')).includes(title));
+  await open(s,studentPath);
+  await join(s, code);
+  await review(a,'u1','active');
+  await a.reload();
+  assert.match(await a.innerText('#member-list'), /0\/10/);
+  await open(b, 'teacher-assignment?grade=' + data.submissions.at(-1).id);
+  assert.equal(await b.locator('dialog[open]').count(),0);
+  assert.ok(!(await b.innerText('main')).includes(title));
+  await ctx.close();
+  console.log('✓ Thêm bằng email, tìm không dấu, xóa, chặn nộp từ thẻ cũ, giữ điểm sau khi trở lại.');
+
+  const api = jsonServer.create();
+  api.use(jsonServer.defaults({ logger: false }));
+  const remote = structuredClone(seed);
+  remote.users.push({ ...teacher2, id: 'newteacher', name:'Giáo viên mới', email:'newteacher@example.test' });
+  remote.users.push({ ...seed.users[0], id: 'newstudent', name:'Học sinh mới', email:'newstudent@example.test' });
+  api.use(jsonServer.router(remote));
+  const server = await new Promise(resolve => {
+    const s = api.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  try {
+    const endpoint = 'http://127.0.0.1:' + server.address().port;
+    const [ct, cs] = await Promise.all([context(), context()]);
+    for (const c of [ct,cs]) await c.addInitScript(url => localStorage.setItem('skn.api',url),endpoint);
+    const t = await actor(ct,'newteacher');
+    const learner = await actor(cs,'newstudent',390);
+    await open(t,'teacher-dashboard');
+    await t.getByRole('link',{name:'Tạo lớp',exact:true}).click();
+    await t.fill('#room-name','12A1');
+    await save(t);
+    const key = await t.innerText('#class-code');
+    const roomId = await t.inputValue('#room-select');
+    await open(learner,'student-submission');
+    assert.equal(await learner.locator('[data-task]').count(),0);
+    await open(learner,studentPath);
+    await join(learner,key);
+    await t.reload();
+    await review(t,'newstudent','active');
+    await assign(t,'Bài lớp mới qua API',roomId);
+    await open(learner,'student-submission');
+    assert.equal(await learner.locator('[data-task]').count(),1);
+    assert.match(await learner.innerText('#task-body'),/Bài lớp mới qua API/);
+    await ct.close();
+    await cs.close();
+    console.log('✓ Hai hồ sơ Chrome dùng chung JSON Server, lớp mới trùng tên lớp mẫu, đúng bài sau duyệt.');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+  assert.deepEqual(errors,[]);
+} finally { await close(); }

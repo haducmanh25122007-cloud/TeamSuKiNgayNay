@@ -1,0 +1,5 @@
+﻿Giải nén ZIP. Cài Node.js LTS nếu chưa có. Mở terminal trong thư mục chứa package.json, chạy npm start rồi vào http://127.0.0.1:8080/ . Giữ terminal mở khi dùng web. Không cần npm install.
+
+Đăng nhập Giáo viên → Lớp học → Tạo lớp. Chọn Thêm học sinh và nhập email đã đăng ký hoặc gửi mã 6 ký tự cho học sinh.
+Đăng nhập Học sinh → Lớp học → nhập mã → Gửi yêu cầu. Giáo viên chọn lớp rồi bấm Duyệt.
+Để thử hai vai trò, mở hai thẻ cùng địa chỉ trong cùng hồ sơ trình duyệt. Hai máy riêng cần dùng chung API.
