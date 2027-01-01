@@ -2,7 +2,7 @@
 
 **TimeLine · BTL-09 · Nhóm Sử Ký Ngày Nay (`CSE122-67ANM01 · VJZUD4`)** là website học Lịch sử THPT (GDPT 2018) qua ảnh tư liệu, trục thời gian và sơ đồ nhân quả. Học sinh có thể đi từ một đáp án sai về đúng mốc kiến thức, rồi dùng tư liệu để viết bài. Giáo viên biên tập nội dung, quản lý lớp, giao bài và phản hồi ngay trên cùng bộ dữ liệu.
 
-[Trải nghiệm trên GitHub Pages](https://haducmanh25122007-cloud.github.io/TeamSuKiNgayNay/) · [Đăng nhập nhanh](https://haducmanh25122007-cloud.github.io/TeamSuKiNgayNay/pages/login.html) · [Ảnh giao diện](design/mockups/README.md) · [Kịch bản bảo vệ](docs/obs-video-script-guide.md)
+[Trải nghiệm trên GitHub Pages](https://timeline-history-ai-us.onrender.com/pages/visitor-preview.html) · [Đăng nhập nhanh](https://timeline-history-ai-us.onrender.com/pages/login.html) · [Ảnh giao diện](design/mockups/README.md) · [Kịch bản bảo vệ](docs/obs-video-script-guide.md)
 
 ![Trang chủ với ảnh tư liệu Điện Biên Phủ](design/mockups/index-1440-light.jpg)
 
